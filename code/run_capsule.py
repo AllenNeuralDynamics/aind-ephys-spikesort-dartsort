@@ -32,6 +32,40 @@ VERSION = os.getenv("CODE_VERSION", "1.0")
 
 SORTER_NAME = "dartsort"
 
+
+# DEBUG (CO slowdown): replace the per-chunk mmap in BinaryRecordingSegment.get_traces with a plain read into a
+# numpy buffer (like np.fromfile). os.preadv takes an explicit offset, so dartsort's reader threads never race
+# on a shared file position the way seek + np.fromfile would.
+def _patch_binary_pread():
+    from spikeinterface.core.binaryrecordingextractor import BinaryRecordingSegment
+
+    def get_traces(self, start_frame=None, end_frame=None, channel_indices=None):
+        start_frame = 0 if start_frame is None else int(start_frame)
+        end_frame = self.num_samples if end_frame is None else int(end_frame)
+        n_frames = end_frame - start_frame
+        buf = np.empty(n_frames * self.num_channels, dtype=self.dtype)
+        view = memoryview(buf).cast("B")
+        offset = self.file_offset + start_frame * self.bytes_per_sample
+        done = 0
+        while done < view.nbytes:  # a single read can return fewer bytes (e.g. >2 GiB requests)
+            n = os.preadv(self.file.fileno(), [view[done:]], offset + done)
+            if n == 0:
+                raise EOFError(f"{self.file_path}: short read at byte {offset + done}")
+            done += n
+        if self.time_axis == 0:
+            traces = buf.reshape(n_frames, self.num_channels)
+        else:
+            traces = buf.reshape(self.num_channels, n_frames).T
+        if channel_indices is not None:
+            traces = traces[:, channel_indices]
+        return traces
+
+    BinaryRecordingSegment.get_traces = get_traces
+    print("[debug] patched BinaryRecordingSegment.get_traces to read with os.preadv (no mmap)", flush=True)
+
+
+_patch_binary_pread()
+
 MOTION_CORRECTION_SUPPORTED = True  # set to True if the sorter supports motion correction
 MOTION_CORRECTION_PARAM_NAME = "do_motion_estimation"  # set to the actual parameter name used by the sorter to enable/disable motion correction
 
