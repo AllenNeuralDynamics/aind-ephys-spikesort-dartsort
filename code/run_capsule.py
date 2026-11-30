@@ -32,6 +32,29 @@ VERSION = os.getenv("CODE_VERSION", "1.0")
 
 SORTER_NAME = "dartsort"
 
+
+# DEBUG (CO slowdown): BinaryRecordingSegment.get_traces maps each chunk with mmap and never advises the kernel,
+# so dartsort's repeated full passes promote the whole recording to the active page-cache list and stall
+# reclaim under the container memory limit. MADV_SEQUENTIAL makes reclaim ignore references on these pages.
+def _patch_binary_mmap_sequential():
+    import mmap
+    import types
+    from spikeinterface.core import binaryrecordingextractor as bre
+
+    def _mmap_sequential(*args, **kwargs):
+        m = mmap.mmap(*args, **kwargs)
+        m.madvise(mmap.MADV_SEQUENTIAL)
+        return m
+
+    shim = types.ModuleType("mmap_sequential")
+    shim.__dict__.update(mmap.__dict__)
+    shim.mmap = _mmap_sequential
+    bre.mmap = shim  # get_traces looks up mmap.mmap at call time
+    print("[debug] patched BinaryRecordingSegment mmap with MADV_SEQUENTIAL", flush=True)
+
+
+_patch_binary_mmap_sequential()
+
 MOTION_CORRECTION_SUPPORTED = True  # set to True if the sorter supports motion correction
 MOTION_CORRECTION_PARAM_NAME = "do_motion_estimation"  # set to the actual parameter name used by the sorter to enable/disable motion correction
 
