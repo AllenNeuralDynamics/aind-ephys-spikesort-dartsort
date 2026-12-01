@@ -32,6 +32,43 @@ VERSION = os.getenv("CODE_VERSION", "1.0")
 
 SORTER_NAME = "dartsort"
 
+
+# dartsort reads the binary in several full passes. With SpikeInterface's per-chunk mmap, a recording larger than
+# the container memory limit fills the page cache and the sort stalls on reclaim. Read each chunk with os.preadv
+# and drop it from the page cache instead, as `cache=False` does in SpikeInterface PR #4969.
+# shortcut: replaces get_traces wholesale, remove once SpikeInterface ships `cache=False` and use set_cache(False).
+def _patch_binary_reader_no_cache():
+    from spikeinterface.core.binaryrecordingextractor import BinaryRecordingSegment
+
+    def get_traces(self, start_frame=None, end_frame=None, channel_indices=None):
+        start_frame = 0 if start_frame is None else int(start_frame)
+        end_frame = self.num_samples if end_frame is None else int(end_frame)
+        num_frames = end_frame - start_frame
+        traces = np.empty(num_frames * self.num_channels, dtype=self.dtype)
+        buffer = memoryview(traces).cast("B")
+        start_byte = self.file_offset + start_frame * self.bytes_per_sample
+        fd = self.file.fileno()
+        num_read = 0
+        while num_read < buffer.nbytes:  # a single read can return fewer bytes than requested
+            n = os.preadv(fd, [buffer[num_read:]], start_byte + num_read)
+            if not n:
+                raise EOFError(f"Unexpected end of file {self.file_path} at byte {start_byte + num_read}")
+            num_read += n
+        os.posix_fadvise(fd, start_byte, buffer.nbytes, os.POSIX_FADV_DONTNEED)
+        traces.flags.writeable = False  # read-only, like the mmap path
+        if self.time_axis == 0:
+            traces = traces.reshape(num_frames, self.num_channels)
+        else:
+            traces = traces.reshape(self.num_channels, num_frames).T
+        if channel_indices is not None:
+            traces = traces[:, channel_indices]
+        return traces
+
+    BinaryRecordingSegment.get_traces = get_traces
+
+
+_patch_binary_reader_no_cache()
+
 MOTION_CORRECTION_SUPPORTED = True  # set to True if the sorter supports motion correction
 MOTION_CORRECTION_PARAM_NAME = "do_motion_estimation"  # set to the actual parameter name used by the sorter to enable/disable motion correction
 
