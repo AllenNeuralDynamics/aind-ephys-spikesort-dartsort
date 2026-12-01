@@ -52,6 +52,8 @@ def _patch_binary_pread():
             if n == 0:
                 raise EOFError(f"{self.file_path}: short read at byte {offset + done}")
             done += n
+        # as in SpikeInterface PR #4969 (cache=False): drop the pages just read from the page cache
+        os.posix_fadvise(self.file.fileno(), offset, view.nbytes, os.POSIX_FADV_DONTNEED)
         if self.time_axis == 0:
             traces = buf.reshape(n_frames, self.num_channels)
         else:
@@ -61,7 +63,7 @@ def _patch_binary_pread():
         return traces
 
     BinaryRecordingSegment.get_traces = get_traces
-    print("[debug] patched BinaryRecordingSegment.get_traces to read with os.preadv (no mmap)", flush=True)
+    print("[debug] patched BinaryRecordingSegment.get_traces to read with os.preadv + fadvise(DONTNEED) (no mmap)", flush=True)
 
 
 _patch_binary_pread()
