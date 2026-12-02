@@ -226,7 +226,11 @@ def run() -> None:
                             if isinstance(recording, InterpolateMotionRecording):
                                 logging.info("Undoing motion interpolation!")
                                 # We need two parents because the chain is astype(float) -> InterpolateMotionRecording
+                                # Interpolation could drop some channels, so we keep track of the original ones
+                                # and select the channels so the sorting only uses channels present in the preprocessed recording
+                                interpolated_channel_ids = recording.channel_ids
                                 recording = recording.get_parent().get_parent()
+                                recording = recording.select_channels(interpolated_channel_ids)
                         elif motion_correction_params["apply"]:
                             # For multi-segment, reverting motion interpolation is more complex: recordings get concatenated,
                             # motion-corrected, split into segments again. Handling this properly would require undoing the concatenation.
