@@ -190,7 +190,12 @@ def run() -> None:
             # create an empty result file (needed for pipeline)
             sorting_output_folder.mkdir(parents=True, exist_ok=True)
             error_file = sorting_output_folder / "error.txt"
-            error_file.write_text("Spike sorting error")
+            # propagate the skip reason from preprocessing (e.g. too many bad channels), else the load error
+            preprocessing_error_file = recording_folder / "error.txt"
+            if preprocessing_error_file.is_file():
+                error_file.write_text(preprocessing_error_file.read_text())
+            else:
+                error_file.write_text(f"Could not load preprocessed recording: {e}")
             continue
 
         # concatenate segments if needed (required by some sorters)
